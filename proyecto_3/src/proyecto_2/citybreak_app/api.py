@@ -1,5 +1,7 @@
-
+import logging
 from functools import lru_cache
+from pickle import UnpicklingError
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -8,9 +10,11 @@ from .loader import load_citybreaks
 from .validator import validate_swipes
 from .predict import load_model, recommend_destinations
 from .exceptions import DataLoadError
+from .genai_client import AIServiceError, generate_explanation
 
 
-# Crear la aplicación FastAPI
+logger = logging.getLogger(__name__)
+
 app = FastAPI(
     title="CityBreak App",
     description="API de recomendación de destinos turísticos",
@@ -18,46 +22,38 @@ app = FastAPI(
 )
 
 
-# Definir el formato de los datos que recibimos
 class RecommendationRequest(BaseModel):
     preferences: dict[str, list[str]]
     top_k: int = Field(default=5, ge=1, le=10)
 
 
-# Cargar el modelo y los datos una sola vez
 @lru_cache(maxsize=1)
 def get_resources():
-
-    # Cargar el dataset
-    df = load_citybreaks()
-
-    # Separar registros válidos e inválidos
-    valid, invalid = validate_swipes(df)
+    valid, _ = validate_swipes(load_citybreaks())
 
     if valid.empty:
         raise DataLoadError("No hay registros válidos")
 
-    # Cargar el modelo entrenado
-    model = load_model()
-
-    return model, valid
+    return load_model(), valid
 
 
-# Endpoint para comprobar que la API funciona
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# Endpoint para generar recomendaciones
 @app.post("/recommend")
 def recommend(request: RecommendationRequest):
+    try:
+        model, destinations = get_resources()
+    except (DataLoadError, OSError, EOFError, UnpicklingError, KeyError, ValueError) as e:
+        logger.exception("No se pudieron cargar los recursos de recomendación")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pueden cargar los datos o el modelo"
+        ) from e
 
     try:
-        # Recuperar modelo y datos
-        model, destinations = get_resources()
-
-        # Generar recomendaciones con el modelo
         recommendations = recommend_destinations(
             model=model,
             preferences=request.preferences,
@@ -65,21 +61,48 @@ def recommend(request: RecommendationRequest):
             top_k=request.top_k
         )
 
-        # Devolver el resultado en formato JSON
         return {
             "recommendations": recommendations.to_dict(
                 orient="records"
             )
         }
 
-    except (DataLoadError, FileNotFoundError) as e:
-        raise HTTPException(
-            status_code=503,
-            detail="No se pueden cargar los datos o el modelo"
-        ) from e
-
     except ValueError as e:
         raise HTTPException(
             status_code=422,
+            detail=str(e)
+        ) from e
+
+
+class ExplanationRequest(BaseModel):
+    destinations: list[str] = Field(
+        min_length=1,
+        max_length=10
+    )
+    provider: Literal["mock", "nvidia"] = "mock"
+    preferences: list[str] = Field(default_factory=list, max_length=17)
+
+
+@app.post("/explain")
+def explain(request: ExplanationRequest):
+    """
+    Genera una explicación de los destinos recomendados.
+    Utiliza el cliente de IA del Proyecto II.
+    """
+    try:
+        explanation = generate_explanation(
+            destinations=request.destinations,
+            provider=request.provider,
+            preferences=request.preferences,
+        )
+
+        return {
+            "explanation": explanation,
+            "provider": request.provider
+        }
+
+    except AIServiceError as e:
+        raise HTTPException(
+            status_code=503,
             detail=str(e)
         ) from e

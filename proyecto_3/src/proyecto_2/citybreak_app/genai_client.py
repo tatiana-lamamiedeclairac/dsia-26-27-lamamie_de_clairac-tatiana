@@ -15,7 +15,6 @@ from openai import (
 
 logger = logging.getLogger(__name__)
 
-# Configuración de NVIDIA
 PROJECT_DIR = Path(__file__).resolve().parents[3]
 ENV_PATH = PROJECT_DIR / ".env"
 
@@ -56,17 +55,15 @@ class NvidiaProvider:
 
     def __init__(self):
 
-        # Cargar las variables de entorno
         load_dotenv(ENV_PATH)
 
         api_key = os.getenv("NVIDIA_API_KEY")
 
         if not api_key:
             raise AIServiceError(
-                "No se ha configurado NVIDIA_API_KEY en .env"
+                "Falta configurar la variable NVIDIA_API_KEY en el backend."
             )
 
-        # Crear cliente de NVIDIA
         self.client = OpenAI(
             base_url=NVIDIA_URL,
             api_key=api_key,
@@ -132,7 +129,9 @@ class NvidiaProvider:
         return content.strip()
 
 
-def build_prompt(destinations: list[str]) -> str:
+def build_prompt(
+    destinations: list[str], preferences: list[str] | None = None
+) -> str:
     """
     Construye el prompt a partir de los destinos recomendados.
     """
@@ -147,10 +146,18 @@ def build_prompt(destinations: list[str]) -> str:
         for i, destination in enumerate(destinations, start=1)
     )
 
+    preference_text = ""
+    if preferences:
+        preference_text = (
+            f"Preferencias declaradas: {', '.join(preferences)}.\n\n"
+            "Puedes mencionarlas al presentar la lista. "
+        )
+
     return (
         "Nuestro modelo de Machine Learning ha recomendado "
         "los siguientes destinos turísticos:\n\n"
         f"{destination_text}\n\n"
+        f"{preference_text}"
         "Redacta una breve introducción para presentar "
         "estas recomendaciones al usuario. "
         "No inventes motivos específicos de personalización, "
@@ -162,13 +169,14 @@ def build_prompt(destinations: list[str]) -> str:
 
 def generate_explanation(
     destinations: list[str],
-    provider: str = "mock"
+    provider: str = "mock",
+    preferences: list[str] | None = None,
 ) -> str:
     """
     Genera una explicación utilizando el proveedor indicado.
     """
 
-    prompt = build_prompt(destinations)
+    prompt = build_prompt(destinations, preferences)
 
     if provider == "mock":
         client = MockProvider()
