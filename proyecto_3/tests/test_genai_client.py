@@ -55,6 +55,12 @@ def test_build_prompt_empty():
         build_prompt(destinations)
 
 
+def test_build_prompt_includes_declared_preferences():
+    prompt = build_prompt(["Roma", "Lisboa"], preferences=["Primavera", "Cultura"])
+    assert "Primavera, Cultura" in prompt
+    assert "1. Roma\n2. Lisboa" in prompt
+
+
 # 4. Comprobar la selección del proveedor mock
 def test_generate_explanation_mock():
 
